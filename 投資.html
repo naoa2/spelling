@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>Advanced Formula Visualizer v2.0</title>
+    <script src="https://cdn.jsdelivr.net"></script>
+    <style>
+        :root { --bg: #0d1117; --line: #30363d; --text: #c9d1d9; --accent: #238636; --danger: #da3633; }
+        body { margin: 0; background: #fff; overflow: hidden; font-family: -apple-system, "Segoe UI", "Consolas", monospace; }
+        
+        /* 表向き：計算機 */
+        #calc { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; background: #fff; position: relative; z-index: 1000; }
+        #disp { width: 320px; height: 60px; font-size: 32px; text-align: right; margin-bottom: 15px; border: 1px solid #ddd; padding: 10px; border-radius: 8px; }
+        .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+        button { width: 70px; height: 70px; font-size: 20px; cursor: pointer; border: 1px solid #eee; background: #f9f9f9; border-radius: 8px; }
+
+        /* 裏向き：ガチサバイバー */
+        #sim-ui { display: none; background: var(--bg); width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; color: var(--text); }
+        canvas { display: block; filter: contrast(1.2) brightness(1.1); }
+        #overlay { position: absolute; top: 10px; left: 10px; pointer-events: none; width: 350px; }
+        .bar { width: 100%; height: 6px; background: #21262d; border-radius: 3px; margin: 5px 0; overflow: hidden; }
+        #hp-fill { background: var(--danger); width: 100%; transition: 0.3s; }
+        #exp-fill { background: #1f6feb; width: 0%; transition: 0.2s; }
+        
+        /* 偽装用コード画面 */
+        #code-overlay { display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #0d1117; color: #7ee787; padding: 20px; font-size: 14px; z-index: 500; opacity: 0.95; }
+        
+        /* スキル選択 */
+        #level-up { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #161b22; border: 1px solid var(--line); padding: 20px; border-radius: 12px; width: 450px; z-index: 600; box-shadow: 0 0 50px rgba(0,0,0,0.5); }
+        .opt { background: #21262d; border: 1px solid var(--line); padding: 15px; margin: 10px 0; cursor: pointer; transition: 0.2s; border-radius: 6px; }
+        .opt:hover { background: #30363d; border-color: #8b949e; }
+    </style>
+</head>
+<body>
+
+<div id="calc">
+    <input type="text" id="disp" value="0" readonly>
+    <div class="grid">
+        <button onclick="p('7')">7</button><button onclick="p('8')">8</button><button onclick="p('9')">9</button><button onclick="c()">AC</button>
+        <button onclick="p('4')">4</button><button onclick="p('5')">5</button><button onclick="p('6')">6</button><button onclick="p('/')">÷</button>
+        <button onclick="p('1')">1</button><button onclick="p('2')">2</button><button onclick="p('3')">3</button><button onclick="p('*')">×</button>
+        <button onclick="p('0')">0</button><button onclick="p('.')">.</button><button onclick="exe()" style="background:#e7f0ff">=</button><button onclick="p('+')">+</button>
+    </div>
+</div>
+
+<div id="sim-ui">
+    <canvas id="cvs"></canvas>
+    <div id="overlay">
+        <div style="font-size:12px; color:#8b949e; margin-bottom:10px;">SYSTEM_KERNEL_LOG v2.0.4</div>
+        <div>INTEGRITY: <div class="bar"><div id="hp-fill"></div></div></div>
+        <div>ANALYSIS_DATA: <div class="bar"><div id="exp-fill"></div></div></div>
+        <div style="font-size:14px; margin-top:10px;">LEVEL: <span id="lv">1</span> | FUNDS: $<span id="money">0</span></div>
+    </div>
+    <div id="level-up">
+        <h3 style="margin-top:0; color:var(--accent);">COMPILE_SUCCESS: Select Module</h3>
+        <div id="opts"></div>
+    </div>
+    <div id="code-overlay">
+        <pre>
+import torch
+import torch.nn as nn
+def optimize_kernel(data):
+    # Analyzing neural patterns...
+    # Warning: High density detected
+    for i in range(1024):
+        process_stream(data[i])
+        update_weights(learning_rate=0.003)
+    return True
+        </pre>
+    </div>
+</div>
+
+<script>
+    const cvs = document.getElementById('cvs');
+    const ctx = cvs.getContext('2d');
+    let active = false, paused = false, frame = 0;
+    let store = JSON.parse(localStorage.getItem('logic_surv_v2')) || { money: 0, atk: 1, hpMax: 100 };
+    
+    let pObj = { x: 0, y: 0, hp: 100, mHp: 100, exp: 0, nExp: 100, lv: 1, spd: 3.5, r: 10 };
+    let enemies = [], bullets = [], drops = [], weapons = { laser: 1, orbit: 0, blast: 0 };
+    let keys = {};
+
+    function p(v) { let d = document.getElementById('disp'); d.value = (d.value==="0")?v:d.value+v; }
+    function c() { document.getElementById('disp').value = "0"; }
+    function exe() { if(document.getElementById('disp').value === "777") { initApp(); } }
+
+    function initApp() {
+        document.getElementById('calc').style.display = 'none';
+        document.getElementById('sim-ui').style.display = 'block';
+        active = true;
+        cvs.width = window.innerWidth; cvs.height = window.innerHeight;
+        pObj.x = cvs.width/2; pObj.y = cvs.height/2;
+        pObj.mHp = store.hpMax; pObj.hp = pObj.mHp;
+        loop();
+    }
+
+    window.onkeydown = e => {
+        keys[e.code] = true;
+        if(e.code === 'Escape') location.href = "https://www.google.com";
+        if(e.code === 'F2') { // 偽装コード画面
+            const co = document.getElementById('code-overlay');
+            co.style.display = (co.style.display === 'block') ? 'none' : 'block';
+        }
+    };
+    window.onkeyup = e => keys[e.code] = false;
+
+    function loop() {
+        if(!active || paused) return;
+        frame++;
+        ctx.fillStyle = "#0d1117";
+        ctx.fillRect(0, 0, cvs.width, cvs.height);
+
+        // Movement
+        if(keys['ArrowUp'] || keys['KeyW']) pObj.y -= pObj.spd;
+        if(keys['ArrowDown'] || keys['KeyS']) pObj.y += pObj.spd;
+        if(keys['ArrowLeft'] || keys['KeyA']) pObj.x -= pObj.spd;
+        if(keys['ArrowRight'] || keys['KeyD']) pObj.x += pObj.spd;
+
+        // Weapon: Auto-Laser
+        if(frame % Math.max(5, 20 - weapons.laser) === 0 && enemies.length > 0) {
+            let target = enemies[0];
+            let angle = Math.atan2(target.y - pObj.y, target.x - pObj.x);
+            bullets.push({x: pObj.x, y: pObj.y, vx: Math.cos(angle)*12, vy: Math.sin(angle)*12, power: 10 * store.atk});
+        }
+
+        // Enemies Spawning (Gekimuzu logic)
+        if(frame % Math.max(2, 25 - Math.floor(frame/1000)) === 0) {
+            let ang = Math.random() * Math.PI * 2;
+            enemies.push({
+                x: pObj.x + Math.cos(ang) * 600,
+                y: pObj.y + Math.sin(ang) * 600,
+                hp: 15 * (1 + frame/5000),
+                spd: 1.5 + (Math.random() * 2),
+                r: 12 + (frame % 5000 === 0 ? 30 : 0) // Boss
+            });
+        }
+
+        // Logic Processing
+        enemies.forEach((e, i) => {
+            let dist = Math.hypot(pObj.x - e.x, pObj.y - e.y);
+            let ang = Math.atan2(pObj.y - e.y, pObj.x - e.x);
+            e.x += Math.cos(ang) * e.spd; e.y += Math.sin(ang) * e.spd;
+            
+            ctx.fillStyle = e.r > 20 ? "#f85149" : "#30363d";
+            ctx.strokeStyle = e.r > 20 ? "#da3633" : "#8b949e";
+            ctx.beginPath(); ctx.arc(e.x, e.y, e.r, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+
+            if(dist < e.r + pObj.r) pObj.hp -= 0.5;
+            if(e.hp <= 0) {
+                store.money += 1;
+                drops.push({x: e.x, y: e.y});
+                enemies.splice(i, 1);
+            }
+        });
+
+        bullets.forEach((b, i) => {
+            b.x += b.vx; b.y += b.vy;
+            ctx.fillStyle = "#58a6ff";
+            ctx.beginPath(); ctx.arc(b.x, b.y, 4, 0, Math.PI*2); ctx.fill();
+            enemies.forEach(e => {
+                if(Math.hypot(b.x - e.x, b.y - e.y) < e.r) { e.hp -= b.power; b.x = -9999; }
+            });
+            if(b.x < 0 || b.x > cvs.width || b.y < 0 || b.y > cvs.height) bullets.splice(i, 1);
+        });
+
+        drops.forEach((d, i) => {
+            ctx.fillStyle = "#1f6feb";
+            ctx.beginPath(); ctx.arc(d.x, d.y, 3, 0, Math.PI*2); ctx.fill();
+            if(Math.hypot(pObj.x - d.x, pObj.y - d.y) < 40) {
+                pObj.exp += 20; drops.splice(i, 1);
+                if(pObj.exp >= pObj.nExp) levelUp();
+            }
+        });
+
+        // Player UI
+        ctx.fillStyle = "#238636";
+        ctx.beginPath(); ctx.arc(pObj.x, pObj.y, pObj.r, 0, Math.PI*2); ctx.fill();
+        document.getElementById('hp-fill').style.width = (pObj.hp/pObj.mHp)*100 + "%";
+        document.getElementById('exp-fill').style.width = (pObj.exp/pObj.nExp)*100 + "%";
+        document.getElementById('lv').innerText = pObj.lv;
+        document.getElementById('money').innerText = store.money;
+
+        if(pObj.hp <= 0) {
+            localStorage.setItem('logic_surv_v2', JSON.stringify(store));
+            alert("KERNEL PANIC: Connection Lost.");
+            location.reload();
+        }
+        requestAnimationFrame(loop);
+    }
+
+    function levelUp() {
+        pObj.lv++; pObj.exp = 0; pObj.nExp *= 1.15;
+        paused = true;
+        document.getElementById('level-up').style.display = 'block';
+        const container = document.getElementById('opts');
+        container.innerHTML = "";
+        const skills = [
+            {t: "Overclock CPU", d: "Increase Fire Rate", f: () => weapons.laser += 2},
+            {t: "Memory Expansion", d: "Recover 40% Integrity", f: () => pObj.hp = Math.min(pObj.mHp, pObj.hp + pObj.mHp*0.4)},
+            {t: "Security Patch", d: "Permanent ATK +20%", f: () => store.atk += 0.2}
+        ];
+        skills.forEach(s => {
+            let d = document.createElement('div'); d.className = 'opt';
+            d.innerHTML = `<strong>${s.t}</strong><br><small>${s.d}</small>`;
+            d.onclick = () => { s.f(); document.getElementById('level-up').style.display = 'none'; paused = false; loop(); };
+            container.appendChild(d);
+        });
+    }
+</script>
+</body>
+</html>
